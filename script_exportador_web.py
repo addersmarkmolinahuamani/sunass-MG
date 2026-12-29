@@ -232,15 +232,12 @@ def exportar_base_web(
             matriz_informes.append(rec_clean)
             extras_agregados += 1
 
-    # 3. Metadatos del compilatorio
+    # 3. Metadatos del compilatorio (usar la fecha más reciente entre la fila 4 y la modificación del archivo)
     mtime = datetime.fromtimestamp(os.path.getmtime(ruta_compilatorio)).date() if os.path.exists(ruta_compilatorio) else date.today()
-    if fecha_act is None or fecha_act < mtime:
-        # Priorizar fecha de modificación si es más reciente que la celda estática de cabecera
-        fecha_meta = mtime if fecha_act is None else fecha_act
+    if fecha_act is None:
+        fecha_display = mtime
     else:
-        fecha_meta = fecha_act
-    # Conservar la fecha de corte oficial de INFORMES TOTALES si existe; si no, mtime
-    fecha_display = fecha_meta
+        fecha_display = max(fecha_act, mtime)
     fecha_texto = f"{MESES_NOMBRES_ES[fecha_display.month]} {fecha_display.year}"
 
     total_eps = int(df['Cod_EP'].apply(norm_cod).nunique()) if 'Cod_EP' in df.columns else 0

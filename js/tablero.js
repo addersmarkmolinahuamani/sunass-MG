@@ -13,7 +13,14 @@
                 return;
             }
 
-            // Datos del contexto actual
+            const thead = tabla.querySelector('thead');
+            const tbody = tabla.querySelector('tbody');
+            if (!thead || !tbody) {
+                mostrarToast('No hay filas de resultados para exportar.', 'warning');
+                return;
+            }
+
+            // Metadatos del contexto actual
             const selEps = document.getElementById('filtro-eps');
             let nombreEps = 'EPS';
             if (selEps && selEps.selectedOptions && selEps.selectedOptions[0]) {
@@ -21,43 +28,398 @@
             } else if (selEps && selEps.value) {
                 nombreEps = selEps.value;
             }
-
+            const codEps = normalizarCodigoEps(nombreEps);
             const periodo = document.getElementById('filtro-periodo')?.value || 'PR';
-            const etapaActual = (typeof etapaSeleccionadaGlobal !== 'undefined' ? etapaSeleccionadaGlobal : 'Resultado_Actual').replace(/_/g, ' ');
+            const etapaActual = (typeof etapaSeleccionadaGlobal !== 'undefined' ? etapaSeleccionadaGlobal : 'RESULTADO_ACTUAL').replace(/_/g, ' ');
+            const quinquenio = (document.getElementById('card-eps-quinquenio-badge')?.textContent || '').trim();
+            const region = (document.getElementById('card-eps-region')?.textContent || '').trim();
+            const tamano = (document.getElementById('card-eps-tamano')?.textContent || '').trim();
+            const servEl = document.getElementById('filtro-servicio-tablero');
+            const servicio = (codEps === '026' || codEps === '028') && servEl ? servEl.value : '';
             const fecha = new Date().toISOString().slice(0, 10);
 
-            // Clonar la tabla para manipularla sin alterar la vista
-            const clon = tabla.cloneNode(true);
+            const limpiarTextoTh = (el) => {
+                const raw = (el.innerHTML !== undefined ? el.innerHTML : (el.textContent || ''));
+                return raw
+                    .replace(/<br\s*\/?>/gi, ' ')
+                    .replace(/<[^>]+>/g, '')
+                    .replace(/&nbsp;/gi, ' ')
+                    .replace(/\s+/g, ' ')
+                    .trim();
+            };
 
-            // Convertir la tabla HTML completa (con encabezados agrupados y cuerpo) a hoja de cálculo
-            const ws = XLSX.utils.table_to_sheet(clon, { raw: false });
+            const parsearCeldaNum = (txt) => {
+                const s = String(txt || '').trim();
+                if (!s || s === '-' || s === '—') return { tipo: 'texto', val: s || '-' };
+                const limpio = s.replace(/,/g, '');
+                if (/^-?\d+(\.\d+)?$/.test(limpio)) {
+                    return {
+                        tipo: 'num',
+                        val: parseFloat(limpio),
+                        tieneDec: limpio.includes('.')
+                    };
+                }
+                return { tipo: 'texto', val: s };
+            };
 
-            // Ajustar automáticamente el ancho de las columnas según contenido
-            const colWidths = [];
-            const trs = tabla.querySelectorAll('tr');
-            trs.forEach(tr => {
-                const cells = tr.querySelectorAll('th, td');
-                cells.forEach((cell, idx) => {
-                    const text = (cell.innerText || '').trim();
-                    const len = text.length;
-                    colWidths[idx] = Math.max(colWidths[idx] || 8, Math.min(len + 3, 60));
+            // 1. Reconstruir cabecera real (2 filas) respetando rowspan/colspan
+            const headerRowsDom = Array.from(thead.querySelectorAll('tr'));
+            const occupied = [];
+            const headerMatrix = [];
+            const headerMerges = [];
+            let totalCols = 0;
+
+            headerRowsDom.forEach((tr, rIdx) => {
+                if (!occupied[rIdx]) occupied[rIdx] = [];
+                if (!headerMatrix[rIdx]) headerMatrix[rIdx] = [];
+                let cIdx = 0;
+                Array.from(tr.querySelectorAll('th')).forEach(th => {
+                    while (occupied[rIdx][cIdx]) cIdx++;
+                    const rs = parseInt(th.getAttribute('rowspan') || '1', 10) || 1;
+                    const cs = parseInt(th.getAttribute('colspan') || '1', 10) || 1;
+                    const texto = limpiarTextoTh(th);
+                    const cls = th.className || '';
+                    const esPt = cls.includes('text-amber-200') || /^PT\s*\d+/i.test(texto);
+                    const esOscuro = cls.includes('bg-[#001833]');
+
+                    for (let dr = 0; dr < rs; dr++) {
+                        if (!occupied[rIdx + dr]) occupied[rIdx + dr] = [];
+                        if (!headerMatrix[rIdx + dr]) headerMatrix[rIdx + dr] = [];
+                        for (let dc = 0; dc < cs; dc++) {
+                            occupied[rIdx + dr][cIdx + dc] = true;
+                            headerMatrix[rIdx + dr][cIdx + dc] = {
+                                texto: (dr === 0 && dc === 0) ? texto : '',
+                                esPt,
+                                esOscuro,
+                                esGrupo: rIdx === 0 && cs > 1,
+                                esSub: rIdx > 0
+                            };
+                        }
+                    }
+                    if (rs > 1 || cs > 1) {
+                        headerMerges.push({
+                            s: { r: rIdx, c: cIdx },
+                            e: { r: rIdx + rs - 1, c: cIdx + cs - 1 }
+                        });
+                    }
+                    cIdx += cs;
+                    if (cIdx > totalCols) totalCols = cIdx;
                 });
             });
-            ws['!cols'] = colWidths.map(w => ({ wch: w }));
+
+            if (totalCols === 0) totalCols = 1;
+
+            // 2. Construir filas de la hoja (Banner, Subtítulo, Separador, Cabeceras, Cuerpo, Leyenda)
+            const aoa = [];
+            const filaBanner = new Array(totalCols).fill('');
+            filaBanner[0] = 'SUNASS — RESULTADOS DEL CUMPLIMIENTO DE METAS DE GESTIÓN';
+            aoa.push(filaBanner);
+
+            const partesSub = [`EPS: ${nombreEps}`, `Periodo: ${periodo}${(quinquenio && quinquenio !== '-') ? ` (${quinquenio})` : ''}`, `Etapa: ${etapaActual}`];
+            if (servicio) partesSub.push(`Servicio: ${servicio}`);
+            if (region && region !== '-') partesSub.push(`Región: ${region}`);
+            if (tamano && tamano !== '-') partesSub.push(`Tamaño: ${tamano}`);
+            const filaSub = new Array(totalCols).fill('');
+            filaSub[0] = partesSub.join('  |  ');
+            aoa.push(filaSub);
+
+            aoa.push(new Array(totalCols).fill('')); // Fila 2 separadora
+
+            const OFFSET_HEAD = 3;
+            for (let r = 0; r < headerMatrix.length; r++) {
+                const rowArr = new Array(totalCols).fill('');
+                for (let c = 0; c < totalCols; c++) {
+                    rowArr[c] = headerMatrix[r][c] ? headerMatrix[r][c].texto : '';
+                }
+                aoa.push(rowArr);
+            }
+
+            const OFFSET_BODY = OFFSET_HEAD + headerMatrix.length;
+            const bodyRowsDom = Array.from(tbody.querySelectorAll('tr'));
+            const bodyMeta = [];
+
+            bodyRowsDom.forEach(tr => {
+                const trCls = tr.className || '';
+                const esIcg = trCls.includes('icg-row');
+                const esLocalidad = trCls.includes('bg-slate-50') && !esIcg;
+                const tds = Array.from(tr.querySelectorAll('td'));
+                const rowArr = new Array(totalCols).fill('');
+                const cellStylesMeta = [];
+
+                let c = 0;
+                tds.forEach(td => {
+                    const cs = parseInt(td.getAttribute('colspan') || '1', 10) || 1;
+                    const tdCls = td.className || '';
+                    const texto = (td.textContent || '').replace(/\s+/g, ' ').trim();
+                    const parsed = parsearCeldaNum(texto);
+                    rowArr[c] = (c === 1) ? texto : (parsed.tipo === 'num' ? parsed.val : texto);
+                    cellStylesMeta[c] = {
+                        tdCls,
+                        parsed,
+                        esColspan: cs > 1
+                    };
+                    c += cs;
+                });
+
+                aoa.push(rowArr);
+                bodyMeta.push({
+                    esIcg,
+                    esLocalidad,
+                    descLen: (rowArr[1] || '').toString().length,
+                    cellStylesMeta
+                });
+            });
+
+            // Fila vacía + leyenda de semáforo
+            const rEspacioLey = aoa.length;
+            aoa.push(new Array(totalCols).fill(''));
+            const rLeyIci = aoa.length;
+            const filaLeyIci = new Array(totalCols).fill('');
+            filaLeyIci[0] = 'ICI:';
+            if (totalCols > 1) filaLeyIci[1] = 'Verde = 100% (Cumple)   |   Amarillo = 80% - 99% (Parcial)   |   Rojo < 80% (Incumple)';
+            aoa.push(filaLeyIci);
+
+            const rLeyIcg = aoa.length;
+            const filaLeyIcg = new Array(totalCols).fill('');
+            filaLeyIcg[0] = 'ICG:';
+            if (totalCols > 1) filaLeyIcg[1] = 'Verde = 100% (Cumple)   |   Amarillo = 85% - 99% (Parcial)   |   Rojo < 85% (Pasible de sanción)';
+            aoa.push(filaLeyIcg);
+
+            const ws = XLSX.utils.aoa_to_sheet(aoa);
+
+            // 3. Combinaciones de celdas (Banner, Subtítulo, Cabecera agrupada, Leyenda)
+            const merges = [
+                { s: { r: 0, c: 0 }, e: { r: 0, c: totalCols - 1 } },
+                { s: { r: 1, c: 0 }, e: { r: 1, c: totalCols - 1 } }
+            ];
+            headerMerges.forEach(m => {
+                merges.push({
+                    s: { r: m.s.r + OFFSET_HEAD, c: m.s.c },
+                    e: { r: m.e.r + OFFSET_HEAD, c: m.e.c }
+                });
+            });
+            if (totalCols > 2) {
+                merges.push({ s: { r: rLeyIci, c: 1 }, e: { r: rLeyIci, c: totalCols - 1 } });
+                merges.push({ s: { r: rLeyIcg, c: 1 }, e: { r: rLeyIcg, c: totalCols - 1 } });
+            }
+            ws['!merges'] = merges;
+
+            // 4. Paleta de bordes y estilos
+            const bCuerpo = { style: 'thin', color: { rgb: 'CBD5E1' } };
+            const bordesCuerpo = { top: bCuerpo, bottom: bCuerpo, left: bCuerpo, right: bCuerpo };
+            const bHead = { style: 'thin', color: { rgb: '1A4C80' } };
+            const bOscuro = { style: 'medium', color: { rgb: '001833' } };
+            const bBlanco = { style: 'thin', color: { rgb: 'FFFFFF' } };
+            const bordesBlanco = { top: bBlanco, bottom: bBlanco, left: bBlanco, right: bBlanco };
+
+            const ensureCell = (r, c) => {
+                const ref = XLSX.utils.encode_cell({ r, c });
+                if (!ws[ref]) ws[ref] = { t: 's', v: '' };
+                return ws[ref];
+            };
+
+            // Estilos Fila 0 (Banner) y Fila 1 (Subtítulo)
+            for (let c = 0; c < totalCols; c++) {
+                const c0 = ensureCell(0, c);
+                c0.s = {
+                    font: { name: 'Calibri', sz: 13, bold: true, color: { rgb: 'FFFFFF' } },
+                    fill: { fgColor: { rgb: '002244' } },
+                    alignment: { horizontal: 'center', vertical: 'center', wrapText: false }
+                };
+                const c1 = ensureCell(1, c);
+                c1.s = {
+                    font: { name: 'Calibri', sz: 10, bold: true, color: { rgb: '003366' } },
+                    fill: { fgColor: { rgb: 'EBF3FA' } },
+                    alignment: { horizontal: 'center', vertical: 'center', wrapText: true },
+                    border: { bottom: { style: 'thin', color: { rgb: '93C5FD' } } }
+                };
+            }
+
+            // Estilos Cabecera agrupada (Filas 3 y 4)
+            for (let hr = 0; hr < headerMatrix.length; hr++) {
+                const r = OFFSET_HEAD + hr;
+                const esUltimaFilaHead = hr === headerMatrix.length - 1;
+                for (let c = 0; c < totalCols; c++) {
+                    const hm = headerMatrix[hr][c] || {};
+                    const cell = ensureCell(r, c);
+                    let fg = '003366';
+                    if (hm.esOscuro || hm.esPt) fg = '001833';
+                    else if (hm.esSub) fg = '002244';
+                    else if (hm.esGrupo && hm.texto && hm.texto.toLowerCase().includes('obtenido')) fg = '002B5C';
+
+                    cell.s = {
+                        font: {
+                            name: 'Calibri',
+                            sz: hr === 0 ? 10 : 9,
+                            bold: true,
+                            color: { rgb: hm.esPt ? 'FDE68A' : 'FFFFFF' }
+                        },
+                        fill: { fgColor: { rgb: fg } },
+                        alignment: { horizontal: 'center', vertical: 'center', wrapText: true },
+                        border: {
+                            top: bHead,
+                            left: bHead,
+                            right: bHead,
+                            bottom: esUltimaFilaHead ? bOscuro : bHead
+                        }
+                    };
+                }
+            }
+
+            // Estilos Filas del Cuerpo (Metas EPS, Localidades y Fila ICG)
+            const colAnchoMax = new Array(totalCols).fill(0);
+            for (let c = 0; c < totalCols; c++) {
+                const txtSub = headerMatrix[headerMatrix.length - 1]?.[c]?.texto || '';
+                colAnchoMax[c] = txtSub.length;
+            }
+
+            bodyMeta.forEach((meta, i) => {
+                const r = OFFSET_BODY + i;
+                for (let c = 0; c < totalCols; c++) {
+                    const cell = ensureCell(r, c);
+                    const cm = meta.cellStylesMeta[c] || { tdCls: '', parsed: { tipo: 'texto', val: '' } };
+                    const cls = cm.tdCls || '';
+
+                    // Actualizar longitud máxima para columnas numéricas (sin contar N°, Desc, Unidad)
+                    if (c >= 3 && cell.v !== undefined && cell.v !== null) {
+                        const sLen = String(cell.v).length + (cm.parsed?.tieneDec ? 1 : 0);
+                        if (sLen > colAnchoMax[c]) colAnchoMax[c] = sLen;
+                    }
+
+                    const esVerde = cls.includes('ici-green');
+                    const esAmarillo = cls.includes('ici-yellow');
+                    const esRojo = cls.includes('ici-red');
+                    const esAcum = cls.includes('bg-blue-50');
+                    const esBase = c === 3 && !meta.esIcg;
+
+                    let bg = meta.esIcg ? '002244' : (meta.esLocalidad ? 'F8FAFC' : 'FFFFFF');
+                    let fontColor = meta.esIcg ? 'FFFFFF' : (meta.esLocalidad ? '475569' : '0F172A');
+                    let isBold = meta.esIcg || c === 0 || (c === 1 && !meta.esLocalidad);
+                    let border = meta.esIcg
+                        ? { top: bOscuro, bottom: bOscuro, left: bHead, right: bHead }
+                        : bordesCuerpo;
+
+                    if (esVerde) {
+                        bg = '059669';
+                        fontColor = 'FFFFFF';
+                        isBold = true;
+                        if (meta.esIcg) border = bordesBlanco;
+                    } else if (esAmarillo) {
+                        bg = 'FACC15';
+                        fontColor = '1E293B';
+                        isBold = true;
+                        if (meta.esIcg) border = bordesBlanco;
+                    } else if (esRojo) {
+                        bg = 'DC2626';
+                        fontColor = 'FFFFFF';
+                        isBold = true;
+                        if (meta.esIcg) border = bordesBlanco;
+                    } else if (esAcum && !meta.esIcg) {
+                        bg = 'EFF6FF';
+                        fontColor = '1E3A8A';
+                        isBold = true;
+                    } else if (esBase) {
+                        bg = 'F1F5F9';
+                        fontColor = '334155';
+                    } else if (!meta.esIcg && c === 0) {
+                        fontColor = '64748B';
+                    } else if (!meta.esIcg && c === 2) {
+                        fontColor = '64748B';
+                    } else if (meta.esIcg && c === 2) {
+                        fontColor = 'BFDBFE';
+                    }
+
+                    const align = {
+                        horizontal: c === 1 ? 'left' : 'center',
+                        vertical: 'center',
+                        wrapText: c === 1
+                    };
+                    if (c === 1 && meta.esLocalidad) {
+                        align.indent = 2;
+                    }
+
+                    cell.s = {
+                        font: {
+                            name: 'Calibri',
+                            sz: meta.esIcg ? 10 : 9.5,
+                            bold: isBold,
+                            italic: c === 1 && meta.esLocalidad,
+                            color: { rgb: fontColor }
+                        },
+                        fill: { fgColor: { rgb: bg } },
+                        alignment: align,
+                        border
+                    };
+
+                    if (cm.parsed && cm.parsed.tipo === 'num') {
+                        cell.t = 'n';
+                        cell.v = cm.parsed.val;
+                        cell.z = cm.parsed.tieneDec ? '#,##0.00' : '#,##0';
+                    }
+                }
+            });
+
+            // Estilos Leyenda de Semáforo al pie
+            [
+                { r: rLeyIci, fgLbl: '003366' },
+                { r: rLeyIcg, fgLbl: '002244' }
+            ].forEach(({ r, fgLbl }) => {
+                const cLbl = ensureCell(r, 0);
+                cLbl.s = {
+                    font: { name: 'Calibri', sz: 9, bold: true, color: { rgb: 'FFFFFF' } },
+                    fill: { fgColor: { rgb: fgLbl } },
+                    alignment: { horizontal: 'center', vertical: 'center' },
+                    border: bordesCuerpo
+                };
+                for (let c = 1; c < totalCols; c++) {
+                    const cTxt = ensureCell(r, c);
+                    cTxt.s = {
+                        font: { name: 'Calibri', sz: 9, bold: false, color: { rgb: '334155' } },
+                        fill: { fgColor: { rgb: 'F8FAFC' } },
+                        alignment: { horizontal: 'left', vertical: 'center' },
+                        border: bordesCuerpo
+                    };
+                }
+            });
+
+            // 5. Anchos de columna y alturas de fila ajustadas
+            ws['!cols'] = new Array(totalCols).fill(null).map((_, c) => {
+                if (c === 0) return { wch: 6 };
+                if (c === 1) return { wch: 52 };
+                if (c === 2) return { wch: 13 };
+                return { wch: Math.min(Math.max(colAnchoMax[c] + 3, 10), 14) };
+            });
+
+            const rowsHeights = [];
+            rowsHeights[0] = { hpt: 28 }; // Banner
+            rowsHeights[1] = { hpt: 20 }; // Subtítulo
+            rowsHeights[2] = { hpt: 8 };  // Separador
+            for (let hr = 0; hr < headerMatrix.length; hr++) {
+                rowsHeights[OFFSET_HEAD + hr] = { hpt: 24 };
+            }
+            bodyMeta.forEach((meta, i) => {
+                const charsPorLinea = meta.esLocalidad ? 42 : 46;
+                const lineas = Math.max(1, Math.ceil((meta.descLen || 1) / charsPorLinea));
+                const h = meta.esIcg ? Math.max(24, lineas * 15 + 8) : Math.max(21, lineas * 15 + 7);
+                rowsHeights[OFFSET_BODY + i] = { hpt: h };
+            });
+            rowsHeights[rEspacioLey] = { hpt: 8 };
+            rowsHeights[rLeyIci] = { hpt: 18 };
+            rowsHeights[rLeyIcg] = { hpt: 18 };
+            ws['!rows'] = rowsHeights;
 
             // Crear el libro de trabajo y adjuntar la hoja
             const wb = XLSX.utils.book_new();
             const nombreHoja = (periodo + ' - ' + etapaActual).slice(0, 31).replace(/[\\/?*[\]]/g, '');
-            XLSX.utils.book_append_sheet(wb, ws, nombreHoja || "Cumplimiento Metas");
+            XLSX.utils.book_append_sheet(wb, ws, nombreHoja || 'Cumplimiento Metas');
 
-            // Nombre de archivo descriptivo
             const epsLimpia = nombreEps.replace(/[^a-zA-Z0-9áéíóúÁÉÍÓÚñÑ_ -]/g, '').trim().replace(/\s+/g, '_');
             const periodoLimpio = periodo.replace(/\s+/g, '_');
             const etapaLimpia = etapaActual.replace(/\s+/g, '_');
             const nombreArchivo = `SUNASS_Cumplimiento_Metas_${epsLimpia}_${periodoLimpio}_${etapaLimpia}_${fecha}.xlsx`;
 
             XLSX.writeFile(wb, nombreArchivo);
-            if (typeof mostrarToast === 'function') mostrarToast('Evaluación exportada a Excel correctamente.', 'success');
+            if (typeof mostrarToast === 'function') mostrarToast('Evaluación exportada a Excel con formato.', 'success');
         }
 
 

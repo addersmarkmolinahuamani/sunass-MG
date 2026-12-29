@@ -7,7 +7,7 @@
     <!-- Tailwind CSS -->
     <script src="https://cdn.tailwindcss.com"></script>
     <!-- Chart.js para visualización de ICG -->
-    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
     <!-- SheetJS (xlsx-js-style) para exportación nativa a Excel (.xlsx) con celdas combinadas y estilos -->
     <script src="https://cdn.jsdelivr.net/npm/xlsx-js-style@1.2.0/dist/xlsx.bundle.js"></script>
     <style>
@@ -50,7 +50,7 @@
         .icg-row td { border-color: #003366; }
 
         /* Cabecera pegajosa (Sticky) */
-        .table-container { max-height: 70vh; overflow-y: auto; overflow-x: auto; position: relative; }
+        .table-container { max-height: 70vh; overflow-y: auto; overflow-x: auto; position: relative; contain: layout style; }
         .tabla-sunass thead { 
             position: sticky; 
             top: 0; 
@@ -213,7 +213,7 @@
         }
 
         /* Estilos Tabla Dinámica (Generador de Reportes) */
-        .raw-table-container { max-height: calc(100vh - 200px); overflow-y: auto; }
+        .raw-table-container { max-height: calc(100vh - 200px); overflow-y: auto; contain: layout style; }
         .tabla-dinamica { width: 100%; font-size: 0.85rem;}
         .tabla-dinamica th { background-color: #e2e8f0; color: #1e293b; border: 1px solid #cbd5e1; padding: 10px 12px; font-weight: 700; text-align: left; position: sticky; top: 0; z-index: 10;}
         .tabla-dinamica td { border: 1px solid #e2e8f0; padding: 8px 12px; color: #334155; vertical-align: top; }
@@ -242,7 +242,7 @@
         .canvas-portada {
             width: 100vw;
             height: 100vh;
-            background-image: url('fondo_portada.png?v=20261012_v7');
+            background-image: url('fondo_portada.jpg?v=20261012_v7');
             background-size: 100% 100%;
             background-position: center;
             background-repeat: no-repeat;
@@ -315,6 +315,18 @@
         }
         .gantt-scroll-area::-webkit-scrollbar-thumb:hover {
             background: #94a3b8;
+        }
+
+        /* Diferir renderizado de módulos ocultos para acelerar cambios de vista */
+        @supports (content-visibility: hidden) {
+            #modulo-tablero.opacity-0,
+            #modulo-matriz.opacity-0,
+            #modulo-reportes.opacity-0,
+            #modulo-estudios.opacity-0,
+            #modulo-rcd.opacity-0,
+            #modulo-gantt.opacity-0 {
+                content-visibility: hidden;
+            }
         }
     </style>
 </head>
@@ -490,7 +502,7 @@
                     <div style="width: 3px; height: 5.2cqh; background: #00a86b; border-radius: 2px; flex-shrink: 0;"></div>
                     <div>
                         <div style="font-size: 2.15cqh; font-weight: 800; color: #ffffff; line-height: 1.2; letter-spacing: 0.01em;">Fecha de actualización</div>
-                        <div style="font-size: 1.85cqh; color: #cfe3f7; line-height: 1.2; margin-top: 0.35cqh;">Octubre 2026</div>
+                        <div id="portada-fecha-actualizacion" style="font-size: 1.85cqh; color: #cfe3f7; line-height: 1.2; margin-top: 0.35cqh;">Octubre 2026</div>
                     </div>
                 </div>
 
@@ -2196,10 +2208,10 @@
     </div>
 
     <!-- Importar la base de datos JS y mapeos oficiales -->
-    <script src="fechas_informes.js?v=20261110_v4"></script>
-    <script src="estudios_tarifarios.js?v=20261110_v4"></script>
-    <script src="resoluciones_cd.js?v=20261110_v4"></script>
-    <script src="datos_sunass.js?v=20261110_v4"></script>
+    <script src="fechas_informes.js?v=20261228_2002"></script>
+    <script src="estudios_tarifarios.js?v=20261228_2002"></script>
+    <script src="resoluciones_cd.js?v=20261228_2002"></script>
+    <script src="datos_sunass.js?v=20261228_2002"></script>
 
     <script>
         let db_global = [];
@@ -2364,8 +2376,11 @@
             }
 
             const claveAn = `${codEps}_${periodo}_${anio}`;
-            if (typeof MAPA_RANGOS_ANIOS !== 'undefined' && MAPA_RANGOS_ANIOS[claveAn]) {
-                return String(MAPA_RANGOS_ANIOS[claveAn]).trim();
+            const srv = (fila.Tipo_Servicio && String(fila.Tipo_Servicio).trim() !== '') ? String(fila.Tipo_Servicio).trim() : 'Agua y Saneamiento';
+            const claveAnSrv = `${codEps}_${periodo}_${anio}_${srv}`;
+            if (typeof MAPA_RANGOS_ANIOS !== 'undefined') {
+                if (MAPA_RANGOS_ANIOS[claveAnSrv]) return String(MAPA_RANGOS_ANIOS[claveAnSrv]).trim();
+                if (MAPA_RANGOS_ANIOS[claveAn]) return String(MAPA_RANGOS_ANIOS[claveAn]).trim();
             }
 
             if (db_informes && Array.isArray(db_informes)) {
@@ -2473,11 +2488,6 @@
                     }
                 }, 40);
             }
-        }
-
-        function contraerTodosLosAniosGantt() {
-            aniosExpandidosGantt.clear();
-            renderizarDiagramaGantt();
         }
 
         const COLORES_PERIODOS_GANTT = {
@@ -3438,6 +3448,10 @@ Documento: ${docRef}`;
                     const totalEPS = new Set(db_global.map(d => d.Cod_EP)).size;
                     kpiEps.textContent = totalEPS || '50';
                 }
+                const fechaActEl = document.getElementById('portada-fecha-actualizacion');
+                if (fechaActEl && typeof METADATOS_COMPILATORIO !== 'undefined' && METADATOS_COMPILATORIO && METADATOS_COMPILATORIO.fecha_actualizacion_texto) {
+                    fechaActEl.textContent = METADATOS_COMPILATORIO.fecha_actualizacion_texto;
+                }
             } catch (err) {
                 console.warn('Error al actualizar KPIs de la portada:', err);
             }
@@ -3458,16 +3472,85 @@ Documento: ${docRef}`;
             return String(per).replace(/\s*-\s*C$/i, '').trim();
         }
 
+        // Índices en memoria para acelerar filtros y cambios de vista
+        let indiceGlobalPorEpsPeriodo = new Map();
+        let indiceGlobalPorEps = new Map();
+        let registrosIcgGlobal = [];
+        let mapaRegimenEps = new Map();
+        let reporteInicializado = false;
+
+        function construirIndicesGlobales() {
+            indiceGlobalPorEpsPeriodo = new Map();
+            indiceGlobalPorEps = new Map();
+            registrosIcgGlobal = [];
+            mapaRegimenEps = new Map();
+
+            if (Array.isArray(db_global)) {
+                for (let i = 0; i < db_global.length; i++) {
+                    const fila = db_global[i];
+                    const cod = normalizarCodigoEps(fila.Cod_EP);
+                    if (cod) {
+                        if (!indiceGlobalPorEps.has(cod)) {
+                            indiceGlobalPorEps.set(cod, fila);
+                        }
+                        const per = String(fila.Periodo_Regulatorio || '').trim();
+                        const clave = `${cod}|${per}`;
+                        let arr = indiceGlobalPorEpsPeriodo.get(clave);
+                        if (!arr) {
+                            arr = [];
+                            indiceGlobalPorEpsPeriodo.set(clave, arr);
+                        }
+                        arr.push(fila);
+                    }
+
+                    const idMeta = String(fila.ID_Meta_General || '').trim().toUpperCase();
+                    const metaPrinc = String(fila.Meta_Principal || '').trim().toUpperCase();
+                    if (idMeta === 'ICG' || metaPrinc.includes('ÍNDICE DE CUMPLIMIENTO GLOBAL') || metaPrinc.includes('INDICE DE CUMPLIMIENTO GLOBAL')) {
+                        const anio = String(fila.Año_Regulatorio || '').trim();
+                        if (anio && anio !== 'Año Base' && anio !== 'Acumulado') {
+                            registrosIcgGlobal.push(fila);
+                        }
+                    }
+                }
+            }
+
+            if (typeof db_estudios_tarifarios !== 'undefined' && Array.isArray(db_estudios_tarifarios)) {
+                db_estudios_tarifarios.forEach(x => {
+                    const cod = normalizarCodigoEps(x.cod_ep);
+                    if (cod && x.regimen && !mapaRegimenEps.has(cod)) {
+                        mapaRegimenEps.set(cod, String(x.regimen).trim());
+                    }
+                });
+            }
+            if (typeof db_resoluciones_cd !== 'undefined' && Array.isArray(db_resoluciones_cd)) {
+                db_resoluciones_cd.forEach(x => {
+                    const cod = normalizarCodigoEps(x.cod_ep);
+                    if (cod && x.regimen && !mapaRegimenEps.has(cod)) {
+                        mapaRegimenEps.set(cod, String(x.regimen).trim());
+                    }
+                });
+            }
+        }
+
         function obtenerRegimenEps(codEps) {
             const cod = normalizarCodigoEps(codEps);
             if (!cod) return '';
+            if (mapaRegimenEps.has(cod)) return mapaRegimenEps.get(cod);
             if (typeof db_estudios_tarifarios !== 'undefined' && Array.isArray(db_estudios_tarifarios)) {
                 const matchEt = db_estudios_tarifarios.find(x => normalizarCodigoEps(x.cod_ep) === cod && x.regimen);
-                if (matchEt) return String(matchEt.regimen).trim();
+                if (matchEt) {
+                    const reg = String(matchEt.regimen).trim();
+                    mapaRegimenEps.set(cod, reg);
+                    return reg;
+                }
             }
             if (typeof db_resoluciones_cd !== 'undefined' && Array.isArray(db_resoluciones_cd)) {
                 const matchRcd = db_resoluciones_cd.find(x => normalizarCodigoEps(x.cod_ep) === cod && x.regimen);
-                if (matchRcd) return String(matchRcd.regimen).trim();
+                if (matchRcd) {
+                    const reg = String(matchRcd.regimen).trim();
+                    mapaRegimenEps.set(cod, reg);
+                    return reg;
+                }
             }
             return '';
         }
@@ -4376,11 +4459,11 @@ Documento: ${docRef}`;
                 construirMapaInformes();
             }
 
+            construirIndicesGlobales();
             dashboardIniciado = true;
             actualizarKpisPortada();
             llenarFiltrosTablero();
             dibujarOpcionesColumnas();
-            generarReporte();
 
             // Inicializar filtros y matrices de Estudios Tarifarios y RCD
             if (typeof db_estudios_tarifarios !== 'undefined') {
@@ -4389,6 +4472,21 @@ Documento: ${docRef}`;
             if (typeof db_resoluciones_cd !== 'undefined') {
                 inicializarFiltrosRcd();
             }
+
+            // Cierre accesible con tecla Escape: primero dropdowns abiertos, luego modales
+            document.addEventListener('keydown', (e) => {
+                if (e.key !== 'Escape') return;
+                const menusAbiertos = Array.from(document.querySelectorAll('[id^="menu-dropdown-"]:not(.hidden)'));
+                if (menusAbiertos.length > 0) {
+                    menusAbiertos.forEach(m => m.classList.add('hidden'));
+                    document.querySelectorAll('[id^="arrow-trigger-"]').forEach(a => a.classList.remove('rotate-180'));
+                    return;
+                }
+                const modalDl = document.getElementById('modal-descargar-informes');
+                if (modalDl && !modalDl.classList.contains('hidden')) {
+                    cerrarModalDescargarInformes();
+                }
+            });
         }
 
         function toggleSidebar() {
@@ -4572,6 +4670,10 @@ Documento: ${docRef}`;
                     if (panelReportes) panelReportes.classList.remove('hidden');
                     if (contServTablero) contServTablero.classList.add('hidden');
                     if (btnReportes) btnReportes.className = "py-1.5 px-1 text-xs font-bold rounded bg-indigo-600 text-white transition-colors shadow-sm text-center truncate cursor-pointer";
+                    if (!reporteInicializado) {
+                        reporteInicializado = true;
+                        generarReporte();
+                    }
                 }
             }
         }
@@ -5277,11 +5379,8 @@ Documento: ${docRef}`;
             if (lblMatrizEps) lblMatrizEps.innerText = epsSelect;
             if (lblMatrizPeriodo) lblMatrizPeriodo.innerText = periodoSelect;
 
-            // Datos generales de la EPS para Badges y Tarjeta Resumen
-            const datosEps = db_global.filter(item => 
-                normalizarCodigoEps(item.Cod_EP) === codEps && 
-                item.Periodo_Regulatorio === periodoSelect
-            );
+            // Datos generales de la EPS para Badges y Tarjeta Resumen (vía índice O(1))
+            const datosEps = indiceGlobalPorEpsPeriodo.get(`${codEps}|${periodoSelect}`) || [];
 
             const badgeDepto = document.getElementById('badge-depto');
             const badgeTamano = document.getElementById('badge-tamano');
@@ -5299,7 +5398,7 @@ Documento: ${docRef}`;
             const codEpsFallback = normalizarCodigoEps(partesEps[0]);
             const nombreEpsFallback = epsSelect.replace(/^\d+[\.\s\|]+/, '').trim();
 
-            const datoReferencia = datosEps.length > 0 ? datosEps[0] : (db_global.find(item => normalizarCodigoEps(item.Cod_EP) === codEps) || null);
+            const datoReferencia = datosEps.length > 0 ? datosEps[0] : (indiceGlobalPorEps.get(codEps) || null);
 
             if (cardEpsNombre) {
                 const nombreMostrar = (datoReferencia && datoReferencia.Nombre_EPS) ? datoReferencia.Nombre_EPS : nombreEpsFallback;
@@ -5365,11 +5464,8 @@ Documento: ${docRef}`;
             // Actualizar Acceso oficial al Estudio Tarifario según la EPS y Periodo visualizados
             actualizarAccesoEstudioTarifario(codEps, periodoSelect, tipoServicioSelect);
 
-            // Renderizar la tabla de metas para la etapa activa
+            // Renderizar la tabla de metas para la etapa activa (Matriz de Informes se renderiza al abrir su módulo)
             renderizarSoloTabla();
-
-            // Renderizar la Matriz completa de Informes Oficiales en su módulo
-            renderizarMatrizInformes();
         }
 
         // =========================================================================
@@ -5655,11 +5751,10 @@ Documento: ${docRef}`;
                 ? (document.getElementById('filtro-servicio-tablero') ? document.getElementById('filtro-servicio-tablero').value : 'Agua y Saneamiento')
                 : 'Agua y Saneamiento';
 
-            const datosPeriodo = db_global.filter(item => 
-                normalizarCodigoEps(item.Cod_EP) === codEps && 
-                item.Periodo_Regulatorio === periodoSelect &&
-                ((codEps === '026' || codEps === '028') ? ((item.Tipo_Servicio || 'Agua y Saneamiento') === tipoServicioSelect) : true)
-            );
+            const datosBasePeriodo = indiceGlobalPorEpsPeriodo.get(`${codEps}|${periodoSelect}`) || [];
+            const datosPeriodo = (codEps === '026' || codEps === '028')
+                ? datosBasePeriodo.filter(item => (item.Tipo_Servicio || 'Agua y Saneamiento') === tipoServicioSelect)
+                : datosBasePeriodo;
             const ptSet = new Set();
             datosPeriodo.forEach(item => {
                 const a = String(item.Año_Regulatorio || '').trim();
@@ -6851,8 +6946,9 @@ Documento: ${docRef}`;
             };
 
             const pivotMap = new Map();
+            const fuenteIcg = (registrosIcgGlobal && registrosIcgGlobal.length > 0) ? registrosIcgGlobal : db_global;
 
-            db_global.forEach(fila => {
+            fuenteIcg.forEach(fila => {
                 // Orientado exclusivamente al Índice de Cumplimiento Global (ICG)
                 const idMeta = String(fila.ID_Meta_General || '').trim().toUpperCase();
                 const metaPrinc = String(fila.Meta_Principal || '').trim().toUpperCase();
@@ -7466,10 +7562,23 @@ Documento: ${docRef}`;
         // =========================================================================
         // DESCARGA MASIVA ORDENADA Y PAUSABLE DE INFORMES FILTRADOS (REPORTES ICG)
         // =========================================================================
-        function limpiarNombreArchivoWin(str, maxLen = 95) {
+        const PREFIJOS_ETAPA_DESCARGA = {
+            'Fiscalización Inicial': '01_FiscIni',
+            'Fiscalización Final': '02_FiscFin',
+            'Fiscalización': '03_Fisc',
+            'Fisc. Complementario': '04_FiscComp',
+            'Medidas Correctivas': '05_MedCorr',
+            'PAS Instrucción': '06_PAS_Inst',
+            'PAS Complementario': '07_PAS_Comp',
+            'PAS Decisión': '08_PAS_Dec',
+            'Recurso Reconsideración': '09_Recons',
+            'Recurso Apelación': '10_Apel'
+        };
+
+        function limpiarNombreArchivoWin(str, maxLen = 58) {
             let s = String(str || '').replace(/[\r\n]+/g, ' ').replace(/[<>:"/\\|?*\x00-\x1F]/g, '').replace(/\s+/g, ' ').trim();
             s = s.replace(/[. ]+$/g, '');
-            if (s.length > maxLen) s = s.slice(0, maxLen).trim();
+            if (s.length > maxLen) s = s.slice(0, maxLen).trim().replace(/[. ]+$/g, '');
             return s || 'Documento';
         }
 
@@ -7478,30 +7587,49 @@ Documento: ${docRef}`;
             const items = [];
             const epsSet = new Set();
             let sinLink = 0;
-            const vistos = new Set();
+            const vistosUrl = new Set();
+            const contadorNombres = new Map();
 
             dataFiltrada.forEach(fila => {
                 const cod = normalizarCodigoEps(fila.Cod_EP);
                 const nom = String(fila.Nombre_EPS || '').replace(/\s+/g, ' ').trim();
-                const epsFolder = limpiarNombreArchivoWin(`${cod}. ${nom}`, 65);
+                const epsFolder = limpiarNombreArchivoWin(`${cod}. ${nom}`, 42);
                 const quinq = obtenerQuinquenioFila(fila);
-                const perFolder = limpiarNombreArchivoWin(
-                    (quinq && quinq !== '-') ? `${fila.Periodo_Regulatorio} (${quinq})` : `${fila.Periodo_Regulatorio}`,
-                    45
-                );
+                const srv = String(fila.Tipo_Servicio || 'Agua y Saneamiento').trim();
+                const esAS = srv.toLowerCase().includes('subterr');
+                const basePer = (quinq && quinq !== '-') ? `${fila.Periodo_Regulatorio} (${quinq})` : `${fila.Periodo_Regulatorio}`;
+                const perFolder = esAS
+                    ? `${limpiarNombreArchivoWin(basePer, 18)} - Aguas Subt`
+                    : limpiarNombreArchivoWin(basePer, 32);
                 const rangoAn = obtenerRangoAnioFila(fila);
                 const anioFolder = limpiarNombreArchivoWin(
                     (rangoAn && rangoAn !== '-') ? `${fila.Año_Regulatorio} (${rangoAn})` : `${fila.Año_Regulatorio}`,
-                    40
+                    28
                 );
 
                 const docs = obtenerInformesDelAnio(fila);
                 docs.forEach(doc => {
                     if (doc.link && doc.link.startsWith('http')) {
-                        const nombreBase = limpiarNombreArchivoWin(doc.texto, 95);
-                        const claveUnica = `${epsFolder}|${perFolder}|${anioFolder}|${doc.link}`;
-                        if (vistos.has(claveUnica)) return;
-                        vistos.add(claveUnica);
+                        const claveUrl = `${epsFolder}|${perFolder}|${anioFolder}|${doc.link}`;
+                        if (vistosUrl.has(claveUrl)) return;
+                        vistosUrl.add(claveUrl);
+
+                        const prefijo = PREFIJOS_ETAPA_DESCARGA[doc.etapa] || '99_Doc';
+                        const textoSinExt = String(doc.texto || '').replace(/\.(pdf|docx?|xlsx?|zip)$/i, '');
+                        const maxTexto = Math.max(20, 58 - prefijo.length - 3);
+                        let nombreBase = limpiarNombreArchivoWin(`${prefijo} - ${textoSinExt}`, 58);
+                        if (nombreBase.length < prefijo.length + 4) {
+                            nombreBase = limpiarNombreArchivoWin(`${prefijo} - ${textoSinExt.slice(0, maxTexto)}`, 58);
+                        }
+
+                        const claveNombre = `${epsFolder}|${perFolder}|${anioFolder}|${nombreBase.toLowerCase()}`;
+                        const conteo = (contadorNombres.get(claveNombre) || 0) + 1;
+                        contadorNombres.set(claveNombre, conteo);
+                        if (conteo > 1) {
+                            const suf = `_${conteo}`;
+                            nombreBase = limpiarNombreArchivoWin(nombreBase.slice(0, 58 - suf.length) + suf, 58);
+                        }
+
                         epsSet.add(cod);
                         items.push({
                             eps: epsFolder,
@@ -7545,7 +7673,7 @@ Documento: ${docRef}`;
                     const ex = resumen.items[0];
                     ejemploEl.textContent = `Informes_SUNASS_Descargados\\${ex.eps}\\${ex.periodo}\\${ex.anio}\\${ex.nombre}.pdf`;
                 } else {
-                    ejemploEl.textContent = 'Informes_SUNASS_Descargados\\<Empresa>\\<Periodo>\\<Año>\\<Documento>.pdf';
+                    ejemploEl.textContent = 'Informes_SUNASS_Descargados\\<Empresa>\\<Periodo>\\<Año>\\01_Etapa - <Documento>.pdf';
                 }
             }
 
@@ -7631,27 +7759,77 @@ Documento: ${docRef}`;
                 "    return $u",
                 "}",
                 "",
+                "function Detectar-ExtensionReal([string]$rutaArchivo, [string]$urlOrig) {",
+                "    try {",
+                "        $fs = [System.IO.File]::OpenRead($rutaArchivo)",
+                "        $buf = New-Object byte[] 4096",
+                "        $read = $fs.Read($buf, 0, $buf.Length)",
+                "        $fs.Close()",
+                "        if ($read -ge 4) {",
+                "            if ($buf[0] -eq 0x25 -and $buf[1] -eq 0x50 -and $buf[2] -eq 0x44 -and $buf[3] -eq 0x46) { return '.pdf' }",
+                "            if ($buf[0] -eq 0x50 -and $buf[1] -eq 0x4B -and $buf[2] -eq 0x03 -and $buf[3] -eq 0x04) {",
+                "                $sample = [System.Text.Encoding]::ASCII.GetString($buf, 0, $read)",
+                "                if ($sample -match 'xl/' -or $urlOrig -match '\\.xlsx') { return '.xlsx' }",
+                "                if ($sample -match 'word/' -or $urlOrig -match '\\.docx') { return '.docx' }",
+                "                try {",
+                "                    Add-Type -AssemblyName System.IO.Compression.FileSystem -ErrorAction SilentlyContinue",
+                "                    $z = [System.IO.Compression.ZipFile]::OpenRead($rutaArchivo)",
+                "                    $names = $z.Entries | ForEach-Object { $_.FullName }",
+                "                    $z.Dispose()",
+                "                    if ($names -match '^xl/') { return '.xlsx' }",
+                "                    if ($names -match '^word/') { return '.docx' }",
+                "                } catch {}",
+                "                return '.zip'",
+                "            }",
+                "            if ($buf[0] -eq 0xD0 -and $buf[1] -eq 0xCF -and $buf[2] -eq 0x11 -and $buf[3] -eq 0xE0) {",
+                "                if ($urlOrig -match '\\.xls') { return '.xls' }",
+                "                return '.doc'",
+                "            }",
+                "        }",
+                "    } catch {}",
+                "    return '.pdf'",
+                "}",
+                "",
+                "$extsConocidas = @('.pdf', '.docx', '.xlsx', '.zip', '.doc', '.xls')",
                 "$descargados = 0; $existentes = 0; $requierenRevision = @()",
+                "$inicioDl = Get-Date",
                 "$i = 0",
                 "foreach ($it in $items) {",
                 "    $i++",
+                "    $pct = [Math]::Round(($i - 1) * 100 / $total)",
+                "    $etaTxt = ''",
+                "    if ($descargados -gt 0) {",
+                "        $elapsed = ((Get-Date) - $inicioDl).TotalSeconds",
+                "        $restantes = $total - ($i - 1)",
+                "        $etaSeg = [Math]::Max(0, [Math]::Round(($elapsed / ($i - 1)) * $restantes))",
+                "        $tsEta = [TimeSpan]::FromSeconds($etaSeg)",
+                "        $etaTxt = ' | ETA ' + $tsEta.ToString('mm\\:ss')",
+                "    }",
+                "    $prefijoProg = '[' + $i + '/' + $total + ' | ' + $pct + '%' + $etaTxt + '] '",
                 "    $cleanEps  = ($it.eps     -replace '[.\\s]+$', '')",
                 "    $cleanPer  = ($it.periodo -replace '[.\\s]+$', '')",
                 "    $cleanAnio = ($it.anio    -replace '[.\\s]+$', '')",
                 "    $cleanNom  = ($it.nombre  -replace '[.\\s]+$', '')",
                 "    $destDir = Join-Path (Join-Path (Join-Path $baseDir $cleanEps) $cleanPer) $cleanAnio",
                 "    New-Item -ItemType Directory -Force -Path $destDir | Out-Null",
-                "    $destPdf = Join-Path $destDir ($cleanNom + '.pdf')",
-                "    $partFile = $destPdf + '.part'",
+                "    $destBase = Join-Path $destDir $cleanNom",
+                "    $partFile = $destBase + '.part'",
                 "",
-                "    if ((Test-Path -LiteralPath $destPdf) -and ((Get-Item -LiteralPath $destPdf).Length -gt 1024)) {",
+                "    $yaExistePath = $null",
+                "    foreach ($extTry in $extsConocidas) {",
+                "        $cand = $destBase + $extTry",
+                "        if ((Test-Path -LiteralPath $cand) -and ((Get-Item -LiteralPath $cand).Length -gt 1024)) {",
+                "            $yaExistePath = $cand; break",
+                "        }",
+                "    }",
+                "    if ($yaExistePath) {",
                 "        $existentes++",
-                "        Write-Host ('[' + $i + '/' + $total + '] [YA EXISTE] ' + $cleanEps + ' / ' + $cleanNom) -ForegroundColor DarkGray",
+                "        Write-Host ($prefijoProg + '[YA EXISTE] ' + $cleanEps + ' / ' + [System.IO.Path]::GetFileName($yaExistePath)) -ForegroundColor DarkGray",
                 "        continue",
                 "    }",
                 "",
                 "    $dlUrl = Normalizar-UrlDescarga $it.url",
-                "    Write-Host ('[' + $i + '/' + $total + '] Descargando: ' + $cleanEps + ' > ' + $cleanPer + ' > ' + $cleanAnio + ' > ' + $cleanNom) -ForegroundColor White",
+                "    Write-Host ($prefijoProg + 'Descargando: ' + $cleanEps + ' > ' + $cleanPer + ' > ' + $cleanAnio + ' > ' + $cleanNom) -ForegroundColor White",
                 "",
                 "    $completado = $false",
                 "    $intentosRed = 0",
@@ -7694,10 +7872,12 @@ Documento: ${docRef}`;
                 "                $requierenRevision += ($cleanEps + ' | ' + $cleanPer + ' | ' + $cleanAnio + ' | ' + $cleanNom + ' -> ' + $it.url + ' (Requiere login o enlace no publico)')",
                 "                Write-Host '  [REQUIERE LOGIN] Enlace privado en SharePoint/Drive (anotado en Resumen_Descarga.txt)' -ForegroundColor Yellow",
                 "            } else {",
-                "                Move-Item -LiteralPath $partFile -Destination $destPdf -Force",
+                "                $extReal = Detectar-ExtensionReal $partFile $it.url",
+                "                $destFinal = $destBase + $extReal",
+                "                Move-Item -LiteralPath $partFile -Destination $destFinal -Force",
                 "                $descargados++",
-                "                $kb = [Math]::Round((Get-Item -LiteralPath $destPdf).Length / 1024, 1)",
-                "                Write-Host ('  [OK] Guardado (' + $kb + ' KB)') -ForegroundColor Green",
+                "                $kb = [Math]::Round((Get-Item -LiteralPath $destFinal).Length / 1024, 1)",
+                "                Write-Host ('  [OK] Guardado como ' + $extReal + ' (' + $kb + ' KB)') -ForegroundColor Green",
                 "            }",
                 "        } else {",
                 "            if (Test-Path -LiteralPath $partFile) { Remove-Item -LiteralPath $partFile -Force -ErrorAction SilentlyContinue }",
@@ -7766,11 +7946,11 @@ Documento: ${docRef}`;
     </script>
 
     <!-- MODAL: DESCARGA MASIVA ORDENADA Y PAUSABLE DE INFORMES -->
-    <div id="modal-descargar-informes" class="hidden fixed inset-0 z-[100] bg-slate-900/60 backdrop-blur-xs items-center justify-center p-4" onclick="if(event.target===this) cerrarModalDescargarInformes()">
+    <div id="modal-descargar-informes" role="dialog" aria-modal="true" aria-labelledby="titulo-modal-descargar-informes" class="hidden fixed inset-0 z-[100] bg-slate-900/60 backdrop-blur-sm items-center justify-center p-4" onclick="if(event.target===this) cerrarModalDescargarInformes()">
         <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-xl overflow-hidden">
             <div class="bg-[#002244] text-white px-6 py-4 flex items-center justify-between">
                 <div>
-                    <h2 class="text-lg font-black flex items-center gap-2">
+                    <h2 id="titulo-modal-descargar-informes" class="text-lg font-black flex items-center gap-2">
                         <span>📥</span> Descarga Masiva de Informes Filtrados
                     </h2>
                     <p class="text-xs text-blue-200 mt-0.5">Descarga ordenada en carpetas con pausa y reanudación automática</p>

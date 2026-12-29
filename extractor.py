@@ -3,6 +3,142 @@ import pandas as pd
 import numpy as np
 import re
 import os
+from datetime import datetime, date
+
+MESES_ES_NUM = {
+    'ene': 1, 'feb': 2, 'mar': 3, 'abr': 4, 'may': 5, 'jun': 6,
+    'jul': 7, 'ago': 8, 'sep': 9, 'set': 9, 'oct': 10, 'nov': 11, 'dic': 12
+}
+
+def _parse_rango_meses(rango):
+    """Parsea 'MesIni YY - MesFin YY' y retorna (m1_txt, m1, y1, m2_txt, m2, y2, duracion_meses) o None."""
+    if not rango:
+        return None
+    s = str(rango).strip()
+    m = re.match(r'^([a-zA-ZáéíóúÁÉÍÓÚ]{3})\s*(\d{2,4})\s*[-–/]\s*([a-zA-ZáéíóúÁÉÍÓÚ]{3})\s*(\d{2,4})$', s)
+    if not m:
+        return None
+    m1_txt, y1_s, m2_txt, y2_s = m.groups()
+    m1 = MESES_ES_NUM.get(m1_txt.lower())
+    m2 = MESES_ES_NUM.get(m2_txt.lower())
+    if not m1 or not m2:
+        return None
+    y1 = int(y1_s) if len(y1_s) == 4 else 2000 + int(y1_s)
+    y2 = int(y2_s) if len(y2_s) == 4 else 2000 + int(y2_s)
+    dur = (y2 * 12 + m2) - (y1 * 12 + m1)
+    return (m1_txt.capitalize(), m1, y1, m2_txt.capitalize(), m2, y2, dur)
+
+def _es_rango_valido_12m(parsed):
+    return parsed is not None and 10 <= parsed[6] <= 13
+
+def normalizar_rangos_anios_por_grupo(registros):
+    """
+    Auto-corrige Rango_Anio anómalos en registros de INFORMES TOTALES agrupando por
+    (Cod_EP, Periodo_Regulatorio, Tipo_Servicio).
+    Acepta tanto dicts con claves 'Cod_EP'/'Periodo_Regulatorio'/'Año_Regulatorio'/'Tipo_Servicio'/'Rango_Anio'
+    como dicts indexados por tupla (cod_n, per_n, anio_n, tipo_servicio).
+    Retorna la cantidad de rangos corregidos.
+    """
+    grupos = {}
+    if isinstance(registros, dict):
+        for k, reg in registros.items():
+            if not isinstance(k, tuple) or len(k) != 4:
+                continue
+            cod_n, per_n, anio_n, tipo_srv = k
+            gk = (cod_n, per_n, tipo_srv)
+            grupos.setdefault(gk, []).append((anio_n, reg))
+    else:
+        for reg in registros:
+            cod_n = norm_cod(reg.get('Cod_EP'))
+            per_n = norm_periodo(reg.get('Periodo_Regulatorio'))
+            anio_n = norm_anio(reg.get('Año_Regulatorio'))
+            tipo_srv = reg.get('Tipo_Servicio') or 'Agua y Saneamiento'
+            if not (cod_n and per_n and anio_n):
+                continue
+            gk = (cod_n, per_n, tipo_srv)
+            grupos.setdefault(gk, []).append((anio_n, reg))
+
+    corregidos = 0
+    for gk, items in grupos.items():
+        # Identificar ancla desde Año 1..5 válidos
+        anios_validos = {}
+        for anio_n, reg in items:
+            m_a = re.match(r'^Año\s+([1-9])$', str(anio_n))
+            if not m_a:
+                continue
+            k_num = int(m_a.group(1))
+            if 1 <= k_num <= 5:
+                parsed = _parse_rango_meses(reg.get('Rango_Anio'))
+                if _es_rango_valido_12m(parsed):
+                    anios_validos[k_num] = parsed
+
+        if not anios_validos:
+            continue
+
+        if 1 in anios_validos:
+            m1_txt, _m1, anchor_y1, m2_txt, _m2, anchor_y2, _dur = anios_validos[1]
+        else:
+            k_ref = min(anios_validos.keys())
+            m1_txt, _m1, y1_ref, m2_txt, _m2, y2_ref, _dur = anios_validos[k_ref]
+            anchor_y1 = y1_ref - (k_ref - 1)
+            anchor_y2 = y2_ref - (k_ref - 1)
+
+        for anio_n, reg in items:
+            m_a = re.match(r'^Año\s+([1-9])$', str(anio_n))
+            if not m_a:
+                continue
+            k_num = int(m_a.group(1))
+            if not (1 <= k_num <= 5):
+                continue
+            esperado_y1 = anchor_y1 + (k_num - 1)
+            esperado_y2 = anchor_y2 + (k_num - 1)
+            parsed = _parse_rango_meses(reg.get('Rango_Anio'))
+            if (not _es_rango_valido_12m(parsed)) or (parsed[2] != esperado_y1):
+                nuevo_rango = f"{m1_txt} {esperado_y1 % 100:02d} - {m2_txt} {esperado_y2 % 100:02d}"
+                if reg.get('Rango_Anio') != nuevo_rango:
+                    reg['Rango_Anio'] = nuevo_rango
+                    corregidos += 1
+
+    return corregidos
+
+def _fmt_mes_3l(m):
+    return m.strip()[:3].capitalize()
+
+def _fmt_rango_an(val):
+    if not val:
+        return None
+    s = str(val).strip()
+    m = re.match(r'^([a-zA-ZáéíóúÁÉÍÓÚ]{3,})\s*(\d{2,4})\s*[-–/]\s*([a-zA-ZáéíóúÁÉÍÓÚ]{3,})\s*(\d{2,4})$', s)
+    if m:
+        m1, a1, m2, a2 = m.groups()
+        return f'{_fmt_mes_3l(m1)} {a1} - {_fmt_mes_3l(m2)} {a2}'
+    return s
+
+def _fmt_quinq(val):
+    if not val:
+        return None
+    s = str(val).strip()
+    m = re.match(r'^(\d{4})\s*[-–/]\s*(\d{4})$', s)
+    if m:
+        return f'{m.group(1)} - {m.group(2)}'
+    return s
+
+def leer_fecha_actualizacion_ws(ws):
+    """Lee la fecha de actualización desde la fila 4 de 'INFORMES TOTALES'."""
+    for r in range(1, 6):
+        for c in range(1, 10):
+            v = ws.cell(r, c).value
+            if isinstance(v, (datetime, date)):
+                return v.date() if isinstance(v, datetime) else v
+    return None
+
+def leer_metadatos_informes(file_path):
+    """Retorna la fecha de actualización del compilatorio desde 'INFORMES TOTALES'."""
+    wb = openpyxl.load_workbook(file_path, data_only=True, read_only=True)
+    ws = wb['INFORMES TOTALES']
+    fecha = leer_fecha_actualizacion_ws(ws)
+    wb.close()
+    return fecha
 
 def norm_cod(c):
     """Normaliza el código de EPS a un entero o identificador limpio."""
@@ -169,28 +305,7 @@ def cargar_informes_totales(file_path):
             rec_rec_txt, rec_rec_lnk = get_cell_data(26)
             rec_ape_txt, rec_ape_lnk = get_cell_data(27)
             
-            c_quinq = ws.cell(r, 7).value
             c_rango_an = ws.cell(r, 11).value
-            
-            def limpiar_mes_3l(m):
-                return m.strip()[:3].capitalize()
-
-            def fmt_rango_an(val):
-                if not val: return None
-                s = str(val).strip()
-                m = re.match(r'^([a-zA-ZáéíóúÁÉÍÓÚ]{3,})\s*(\d{2,4})\s*[-–/]\s*([a-zA-ZáéíóúÁÉÍÓÚ]{3,})\s*(\d{2,4})$', s)
-                if m:
-                    m1, a1, m2, a2 = m.groups()
-                    return f'{limpiar_mes_3l(m1)} {a1} - {limpiar_mes_3l(m2)} {a2}'
-                return s
-
-            def fmt_quinq(val):
-                if not val: return None
-                s = str(val).strip()
-                m = re.match(r'^(\d{4})\s*[-–/]\s*(\d{4})$', s)
-                if m:
-                    return f'{m.group(1)} - {m.group(2)}'
-                return s
 
             reg_data = {
                 'Departamento': str(cur_dep).strip() if cur_dep else None,
@@ -198,8 +313,8 @@ def cargar_informes_totales(file_path):
                 'Tamano_EPS': str(cur_tam).strip() if cur_tam else None,
                 'Estado_Evaluacion': str(c_est).strip() if c_est else None,
                 'Tipo_Servicio': tipo_servicio,
-                'Quinquenio': fmt_quinq(cur_quinq),
-                'Rango_Anio': fmt_rango_an(c_rango_an),
+                'Quinquenio': _fmt_quinq(cur_quinq),
+                'Rango_Anio': _fmt_rango_an(c_rango_an),
                 'Inf_Fisc_Inicial': fisc_ini_txt,
                 'Inf_Fisc_Inicial_Link': fisc_ini_lnk,
                 'Inf_Fisc_Final': fisc_fin_txt,
@@ -224,9 +339,128 @@ def cargar_informes_totales(file_path):
             dict_inf[key] = reg_data
             if (cod_n, per_n, anio_n) not in dict_inf:
                 dict_inf[(cod_n, per_n, anio_n)] = reg_data
-            
+
+    corregidos = normalizar_rangos_anios_por_grupo(dict_inf)
+    if corregidos:
+        print(f"Auto-corrección: {corregidos} rangos de año anómalos normalizados en INFORMES TOTALES.")
     print(f"Éxito: {len(dict_inf)} registros de informes cargados para cruce.")
     return dict_inf, dict_eps_meta
+
+def cargar_matriz_informes_completa(file_path):
+    """
+    Carga todos los registros únicos de la hoja 'INFORMES TOTALES' (incluyendo Suspendidos,
+    En curso y futuros que no tienen filas en las hojas individuales de EPS),
+    normalizando Periodo_Regulatorio ('I PR'..'V PR'), Año_Regulatorio, Tipo_Servicio y Rango_Anio.
+    Retorna (lista_registros, fecha_actualizacion).
+    """
+    wb = openpyxl.load_workbook(file_path, data_only=True)
+    ws = wb['INFORMES TOTALES']
+    fecha_act = leer_fecha_actualizacion_ws(ws)
+
+    def get_cell_data(row_idx, col_idx):
+        cell = ws.cell(row_idx, col_idx)
+        txt = cell.value
+        if txt is not None:
+            txt = str(txt).strip()
+            if txt in ('-', '', 'None', 'nan'):
+                txt = None
+        link = limpiar_link(cell.hyperlink.target if cell.hyperlink else None)
+        return txt, link
+
+    registros_por_clave = {}
+    cur_cod = None
+    cur_dep = None
+    cur_nom = None
+    cur_per = None
+    cur_tipo_per = None
+    cur_clase_mg = None
+    cur_quinq = None
+
+    for r in range(7, ws.max_row + 1):
+        c_cod = ws.cell(r, 1).value
+        c_dep = ws.cell(r, 2).value
+        c_nom = ws.cell(r, 3).value
+        c_per = ws.cell(r, 4).value
+        c_tipo_per = ws.cell(r, 5).value
+        c_clase_mg = ws.cell(r, 6).value
+        c_quinq = ws.cell(r, 7).value
+        c_rango_an = ws.cell(r, 11).value
+        c_eval = ws.cell(r, 14).value
+        c_est = ws.cell(r, 15).value
+
+        cod_val = norm_cod(c_cod)
+        if cod_val is not None:
+            cur_cod = cod_val
+            if c_dep and not str(c_dep).startswith('='): cur_dep = c_dep
+            if c_nom and not str(c_nom).startswith('='): cur_nom = c_nom
+
+        if c_per and not str(c_per).startswith('='):
+            cur_per = c_per
+        if c_tipo_per and not str(c_tipo_per).startswith('='):
+            cur_tipo_per = c_tipo_per
+        if c_clase_mg and not str(c_clase_mg).startswith('='):
+            cur_clase_mg = c_clase_mg
+        if c_quinq and not str(c_quinq).startswith('='):
+            cur_quinq = c_quinq
+
+        cod_n = cur_cod
+        per_rom = norm_periodo(cur_per)
+        anio_n = norm_anio(c_eval)
+        if not (cod_n and per_rom and anio_n) or anio_n in ('Año Base', 'Acumulado'):
+            continue
+
+        tipo_servicio = 'Aguas Subterráneas' if (str(cur_clase_mg).strip() == 'MyGUAS' or str(cur_tipo_per).strip() == 'AS') else 'Agua y Saneamiento'
+        per_etiqueta = f"{per_rom} PR" if per_rom in ('I', 'II', 'III', 'IV', 'V') else per_rom
+
+        fisc_ini_txt, fisc_ini_lnk = get_cell_data(r, 18)
+        fisc_fin_txt, fisc_fin_lnk = get_cell_data(r, 19)
+        fisc_inf_txt, fisc_inf_lnk = get_cell_data(r, 20)
+        fisc_cmp_txt, fisc_cmp_lnk = get_cell_data(r, 21)
+        fisc_med_txt, fisc_med_lnk = get_cell_data(r, 22)
+        pas_ins_txt, pas_ins_lnk = get_cell_data(r, 23)
+        pas_cmp_txt, pas_cmp_lnk = get_cell_data(r, 24)
+        pas_dec_txt, pas_dec_lnk = get_cell_data(r, 25)
+        rec_rec_txt, rec_rec_lnk = get_cell_data(r, 26)
+        rec_ape_txt, rec_ape_lnk = get_cell_data(r, 27)
+
+        est_txt = str(c_est).strip() if c_est is not None and str(c_est).strip() not in ('', '-', 'None', 'nan') else None
+        key = (cod_n, per_rom, anio_n, tipo_servicio)
+        registros_por_clave[key] = {
+            'Cod_EP': cod_n,
+            'Nombre_EPS': str(cur_nom).strip() if cur_nom else f"EPS {cod_n}",
+            'Periodo_Regulatorio': per_etiqueta,
+            'Año_Regulatorio': anio_n,
+            'Tipo_Servicio': tipo_servicio,
+            'Estado_Evaluacion': est_txt,
+            'Quinquenio': _fmt_quinq(cur_quinq),
+            'Rango_Anio': _fmt_rango_an(c_rango_an),
+            'Inf_Fisc_Inicial': fisc_ini_txt,
+            'Inf_Fisc_Inicial_Link': fisc_ini_lnk,
+            'Inf_Fisc_Final': fisc_fin_txt,
+            'Inf_Fisc_Final_Link': fisc_fin_lnk,
+            'Inf_Fiscalizacion': fisc_inf_txt,
+            'Inf_Fiscalizacion_Link': fisc_inf_lnk,
+            'Inf_Fisc_Complementario': fisc_cmp_txt,
+            'Inf_Fisc_Complementario_Link': fisc_cmp_lnk,
+            'Inf_Fisc_MedidasCorrectivas': fisc_med_txt,
+            'Inf_Fisc_MedidasCorrectivas_Link': fisc_med_lnk,
+            'Inf_PAS_Instruccion': pas_ins_txt,
+            'Inf_PAS_Instruccion_Link': pas_ins_lnk,
+            'Inf_PAS_Complementario': pas_cmp_txt,
+            'Inf_PAS_Complementario_Link': pas_cmp_lnk,
+            'Inf_PAS_Decision': pas_dec_txt,
+            'Inf_PAS_Decision_Link': pas_dec_lnk,
+            'Recurso_Reconsideracion': rec_rec_txt,
+            'Recurso_Reconsideracion_Link': rec_rec_lnk,
+            'Recurso_Apelacion': rec_ape_txt,
+            'Recurso_Apelacion_Link': rec_ape_lnk
+        }
+
+    wb.close()
+    corregidos = normalizar_rangos_anios_por_grupo(registros_por_clave)
+    lista = list(registros_por_clave.values())
+    print(f"Matriz completa INFORMES TOTALES: {len(lista)} registros (rangos corregidos: {corregidos}).")
+    return lista, fecha_act
 
 def parse_periodo_banner(texto, periodos_ya_vistos=None, cod_ep=None):
     """Detecta el periodo regulatorio y el tipo de servicio en el banner de cada bloque."""

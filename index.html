@@ -5,8 +5,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Tablero SUNASS - Fiscalización de Metas</title>
     <!-- Estilos compilados localmente (100% offline, sin FOUC) -->
-    <link rel="stylesheet" href="css/tailwind.min.css">
-    <link rel="stylesheet" href="css/styles.css">
+    <link rel="stylesheet" href="css/tailwind.min.css?v=20261228_2030">
+    <link rel="stylesheet" href="css/styles.css?v=20261228_2030">
     <!-- Librerías locales offline (Chart.js 4.4.7 y SheetJS xlsx-js-style 1.2.0) -->
     <script src="vendor/chart.umd.min.js"></script>
     <script src="vendor/xlsx.bundle.js"></script>
@@ -18,7 +18,7 @@
     <!-- ======================================================== -->
     <div id="pantalla-portada" class="fixed inset-0 z-50 flex items-center justify-center overflow-hidden bg-[#000c1e] text-white transition-opacity duration-500 opacity-100 pointer-events-auto select-none">
         
-        <div class="canvas-portada">
+        <div class="canvas-portada" style="background-image: url('fondo_portada.jpg?v=20261228_2030');">
             
             <button type="button" onclick="abrirBuscadorGlobal()" class="no-print absolute top-4 right-5 z-30 inline-flex items-center gap-2 px-3.5 py-2 rounded-full bg-white/15 hover:bg-white/25 border border-white/30 text-white text-xs font-bold backdrop-blur-sm transition cursor-pointer" title="Búsqueda rápida global (Ctrl+K)"><span>🔍</span><span>Buscar</span><kbd class="px-1.5 py-0.5 rounded bg-black/25 text-[10px] font-mono">Ctrl+K</kbd></button>
             <!-- TÍTULOS PRINCIPALES (Centrados encima de la Cápsula y Tarjetas) -->
@@ -1922,13 +1922,13 @@
     <script src="datos_sunass.js?v=20261228_2002"></script>
 
         <!-- Módulos JS clásicos (100% compatibles con file://) -->
-    <script src="js/core.js"></script>
-    <script src="js/gantt.js"></script>
-    <script src="js/documentos.js"></script>
-    <script src="js/tablero.js"></script>
-    <script src="js/reportes.js"></script>
-    <script src="js/descarga.js"></script>
-    <script src="js/ux.js"></script>
+    <script src="js/core.js?v=20261228_2030"></script>
+    <script src="js/gantt.js?v=20261228_2030"></script>
+    <script src="js/documentos.js?v=20261228_2030"></script>
+    <script src="js/tablero.js?v=20261228_2030"></script>
+    <script src="js/reportes.js?v=20261228_2030"></script>
+    <script src="js/descarga.js?v=20261228_2030"></script>
+    <script src="js/ux.js?v=20261228_2030"></script>
 
     <!-- MODAL: DESCARGA MASIVA ORDENADA Y PAUSABLE DE INFORMES -->
     <div id="modal-descargar-informes" role="dialog" aria-modal="true" aria-labelledby="titulo-modal-descargar-informes" class="hidden fixed inset-0 z-[100] bg-slate-900/60 backdrop-blur-sm items-center justify-center p-4" onclick="if(event.target===this) cerrarModalDescargarInformes()">

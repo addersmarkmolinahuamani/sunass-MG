@@ -14,7 +14,7 @@ def actualizar_cache_buster_html(ruta_html='index.html', version_tag=None):
     with open(ruta_html, 'r', encoding='utf-8') as f:
         contenido = f.read()
 
-    patron = r'((?:fechas_informes|estudios_tarifarios|resoluciones_cd|datos_sunass)\.js\?v=)[^"\']+'
+    patron = r'((?:(?:fechas_informes|estudios_tarifarios|resoluciones_cd|datos_sunass)\.js|css/(?:tailwind\.min|styles)\.css|js/[a-z]+\.js)\?v=)[^"\']+'
     nuevo, count = re.subn(patron, rf'\g<1>{version_tag}', contenido)
     if count == 0:
         print("Advertencia: no se encontraron etiquetas ?v=... para los archivos JS en index.html.")
